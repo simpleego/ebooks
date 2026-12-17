@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>{{TITLE}}</title>
+<meta name="description" content="{{META_DESC}}">
+<meta property="og:title" content="{{TITLE}}">
+<meta property="og:description" content="{{DESC}}">
+<meta property="og:image" content="shot.jpg">
+<link rel="icon" href="files/thumb/1.jpg">
+<link rel="apple-touch-icon" href="files/thumb/1.jpg">
+<link rel="stylesheet" href="css/viewer.css">
+</head>
+<body>
+<div id="app">
+  <header id="titlebar">
+    <a id="btnHome" class="tb-icon" title="홈페이지" target="_blank" rel="noopener"></a>
+    <h1 id="bookTitle"></h1>
+  </header>
+
+  <main id="stage">
+    <button id="navPrev" class="side-nav" title="이전 페이지" aria-label="이전 페이지"></button>
+    <div id="bookWrap"><div id="book"></div></div>
+    <button id="navNext" class="side-nav" title="다음 페이지" aria-label="다음 페이지"></button>
+    <div id="loading"><div class="spinner"></div><p>이북을 불러오는 중입니다…</p></div>
+  </main>
+
+  <aside id="panel" aria-hidden="true">
+    <div class="panel-head">
+      <div class="tabs">
+        <button data-tab="toc">목차</button>
+        <button data-tab="thumbs">썸네일</button>
+        <button data-tab="search">검색</button>
+      </div>
+      <button id="panelClose" class="close" title="닫기">×</button>
+    </div>
+    <div class="panel-body">
+      <section data-pane="toc"><ul id="tocList"></ul></section>
+      <section data-pane="thumbs"><div id="thumbGrid"></div></section>
+      <section data-pane="search">
+        <form id="searchForm"><input id="searchInput" type="search" placeholder="검색어를 입력하세요" autocomplete="off"><button type="submit">검색</button></form>
+        <p id="searchInfo"></p>
+        <ul id="searchResults"></ul>
+      </section>
+    </div>
+  </aside>
+
+  <footer id="toolbar">
+    <div class="group">
+      <button class="tb" data-act="toc" title="목차"></button>
+      <button class="tb" data-act="thumbs" title="썸네일"></button>
+      <button class="tb" data-act="search" title="검색"></button>
+      <button class="tb" data-act="zoom" title="확대"></button>
+    </div>
+    <div class="group pager">
+      <button class="tb" data-act="first" title="첫 페이지"></button>
+      <button class="tb" data-act="prev" title="이전 페이지"></button>
+      <form id="pageForm"><input id="pageInput" inputmode="numeric" aria-label="페이지 번호"><span id="pageTotal"></span></form>
+      <button class="tb" data-act="next" title="다음 페이지"></button>
+      <button class="tb" data-act="last" title="마지막 페이지"></button>
+    </div>
+    <div class="group">
+      <button class="tb" data-act="auto" title="자동 넘기기"></button>
+      <button class="tb" data-act="sound" title="넘김 소리"></button>
+      <button class="tb" data-act="share" title="공유"></button>
+      <button class="tb" data-act="download" title="PDF 다운로드"></button>
+      <button class="tb" data-act="full" title="전체 화면"></button>
+    </div>
+  </footer>
+
+  <div id="zoom" aria-hidden="true">
+    <div id="zoomCanvas"><div id="zoomInner"></div></div>
+    <div class="zoom-bar">
+      <button data-z="out" title="축소">−</button>
+      <span id="zoomLevel">100%</span>
+      <button data-z="in" title="확대">+</button>
+      <button data-z="close" title="닫기">닫기 ✕</button>
+    </div>
+  </div>
+
+  <div id="share" class="modal" aria-hidden="true">
+    <div class="modal-box">
+      <h2>공유하기</h2>
+      <input id="shareUrl" readonly>
+      <div class="share-btns">
+        <button data-s="copy">링크 복사</button>
+        <button data-s="mail">이메일</button>
+        <button data-s="facebook">페이스북</button>
+        <button data-s="x">X(트위터)</button>
+      </div>
+      <label class="cur"><input type="checkbox" id="shareCur" checked> 현재 페이지로 공유</label>
+      <button class="close" data-s="close">×</button>
+    </div>
+  </div>
+  <div id="toast"></div>
+</div>
+
+<noscript><p style="padding:20px">이 이북은 자바스크립트가 필요합니다. <a href="files/pages/1.jpg">첫 페이지 이미지 보기</a></p></noscript>
+
+<script src="config.js"></script>
+<script src="js/search_data.js"></script>
+<script src="js/page-flip.browser.js"></script>
+<script src="js/viewer.js"></script>
+</body>
+</html>
