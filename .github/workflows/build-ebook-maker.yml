@@ -6,6 +6,8 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
     defaults:
       run:
         working-directory: tools/ebook-maker
@@ -30,6 +32,14 @@ jobs:
           info = builder.read_pdf_info("t.pdf"); assert info["pages"] == 3 and info["toc"], info
           builder.build_ebook("t.pdf", "t_out", {"title": "테스트", "toc": info["toc"]}, log=print)
           assert os.path.exists("t_out/files/pages/3.jpg")
+      - name: Smoke test (EbookMaker.exe starts and keeps running)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\EbookMaker.exe -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { throw "EbookMaker.exe exited with code $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+          Get-Item dist\EbookMaker.exe | Select-Object Name, Length
       - uses: actions/upload-artifact@v4
         with:
           name: EbookMaker

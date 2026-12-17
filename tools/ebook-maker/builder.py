@@ -311,6 +311,8 @@ LIST_PAGE = """<!DOCTYPE html>
 
 if __name__ == "__main__":
     # 명령줄 사용: python builder.py 입력.pdf 출력폴더 "제목"
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if len(sys.argv) < 4:
         print('사용법: python builder.py 입력.pdf 출력폴더 "제목"')
         sys.exit(1)
