@@ -10,12 +10,12 @@ import threading
 import traceback
 import webbrowser
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import colorchooser, filedialog, messagebox, ttk
 
 import builder
 
 APP_NAME = "이북 제작 프로그램"
-VERSION = "1.0"
+VERSION = "1.1"
 WIDTHS = ["1200", "1600", "1800", "2400"]
 
 
@@ -94,6 +94,191 @@ class TocDialog(tk.Toplevel):
             messagebox.showwarning(APP_NAME, "페이지는 1~%d 사이로 입력하세요." % self.max_page, parent=self)
             return
         self.result = (t, p)
+        self.destroy()
+
+
+DEFAULT_BG = "#2d4258"   # 기본 뷰어 배경(남색 계열)
+DEFAULT_SPINE = 21       # 기본 가운데 음영 진하기(%)
+SOUND_TYPES = [("소리 파일", "*.mp3 *.wav *.ogg *.m4a"), ("모든 파일", "*.*")]
+
+
+def play_sound_file(path):
+    """미리듣기 (Windows: mp3/wav 모두 재생)."""
+    if not path or not os.path.isfile(path):
+        return False
+    if sys.platform.startswith("win"):
+        import ctypes
+        mci = ctypes.windll.winmm.mciSendStringW
+        mci("close ebm_snd", None, 0, None)
+        if mci('open "%s" alias ebm_snd' % path, None, 0, None) != 0:
+            return False
+        mci("play ebm_snd", None, 0, None)
+        return True
+    return False
+
+
+def _mix(hex_color, amt):
+    """색을 밝게(amt>0) 또는 어둡게(amt<0)."""
+    h = hex_color.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    f = (lambda v: v + (255 - v) * amt) if amt >= 0 else (lambda v: v * (1 + amt))
+    return "#%02x%02x%02x" % tuple(max(0, min(255, round(f(v)))) for v in (r, g, b))
+
+
+class SettingsDialog(tk.Toplevel):
+    """환경설정: 배경색, 넘김 소리, 가운데 음영 진하기."""
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        s = app.settings
+        self.title("환경설정")
+        self.resizable(False, False)
+        self.transient(app)
+        self.v_bg = tk.StringVar(value=s.get("bg_color") or DEFAULT_BG)
+        self.v_bgstyle = tk.StringVar(value=s.get("bg_style", "gradient"))
+        self.v_sndmode = tk.StringVar(value=s.get("sound_mode", "synth"))
+        self.v_sndfile = tk.StringVar(value=s.get("sound_file", ""))
+        self.v_spine = tk.IntVar(value=int(s.get("spine_shadow", DEFAULT_SPINE)))
+
+        frm = ttk.Frame(self, padding=14)
+        frm.pack(fill="both", expand=True)
+
+        # 1. 배경색
+        f1 = ttk.LabelFrame(frm, text=" 1. 이북 배경색 ", padding=10)
+        f1.grid(row=0, column=0, sticky="ew")
+        self.swatch = tk.Label(f1, width=6, relief="solid", bd=1)
+        self.swatch.grid(row=0, column=0, rowspan=2, padx=(0, 10), sticky="ns")
+        self.lbl_bg = ttk.Label(f1, width=9)
+        self.lbl_bg.grid(row=0, column=1, sticky="w")
+        ttk.Button(f1, text="색 선택…", command=self.pick_color).grid(row=0, column=2, padx=4)
+        ttk.Button(f1, text="기본값", command=lambda: self.set_bg(DEFAULT_BG)).grid(row=0, column=3)
+        sf = ttk.Frame(f1)
+        sf.grid(row=1, column=1, columnspan=3, sticky="w", pady=(6, 0))
+        ttk.Radiobutton(sf, text="그라데이션 (가운데 밝게)", value="gradient", variable=self.v_bgstyle,
+                        command=self.redraw).pack(side="left")
+        ttk.Radiobutton(sf, text="단색", value="solid", variable=self.v_bgstyle,
+                        command=self.redraw).pack(side="left", padx=(12, 0))
+        pf = ttk.Frame(f1)
+        pf.grid(row=2, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        for c in ["#2d4258", "#1c2a39", "#3b3b3b", "#5a4632", "#2f4f3a", "#6b2d2d", "#e9e4da", "#ffffff"]:
+            b = tk.Label(pf, bg=c, width=3, relief="solid", bd=1, cursor="hand2")
+            b.pack(side="left", padx=2)
+            b.bind("<Button-1>", lambda e, c=c: self.set_bg(c))
+
+        # 2. 넘김 소리
+        f2 = ttk.LabelFrame(frm, text=" 2. 책 넘기는 소리 ", padding=10)
+        f2.grid(row=1, column=0, sticky="ew", pady=10)
+        f2.columnconfigure(1, weight=1)
+        ttk.Radiobutton(f2, text="기본 소리 (종이 넘김 효과음)", value="synth",
+                        variable=self.v_sndmode).grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Radiobutton(f2, text="저장된 사운드 파일 사용 (mp3, wav, ogg, m4a)", value="file",
+                        variable=self.v_sndmode).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Entry(f2, textvariable=self.v_sndfile, width=44).grid(row=2, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        ttk.Button(f2, text="파일 선택…", command=self.pick_sound).grid(row=2, column=2, padx=(4, 0), pady=(4, 0))
+        ttk.Button(f2, text="▶ 미리듣기", command=self.preview_sound).grid(row=3, column=2, sticky="e", pady=(4, 0))
+        ttk.Label(f2, text="선택한 파일은 이북 폴더(files)에 복사되어 웹에서도 재생됩니다.\n"
+                           "짧은 파일(1초 안팎)이 좋습니다.", foreground="#555").grid(
+            row=3, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
+        # 3. 가운데 음영
+        f3 = ttk.LabelFrame(frm, text=" 3. 페이지 가운데 회색 음영 진하기 ", padding=10)
+        f3.grid(row=2, column=0, sticky="ew")
+        row = ttk.Frame(f3)
+        row.pack(fill="x")
+        ttk.Scale(row, from_=0, to=60, orient="horizontal", length=300, variable=self.v_spine,
+                  command=lambda v: (self.v_spine.set(round(float(v))), self.redraw())).pack(side="left")
+        self.lbl_spine = ttk.Label(row, width=6)
+        self.lbl_spine.pack(side="left", padx=8)
+        ttk.Button(row, text="기본값(21%)", command=lambda: (self.v_spine.set(DEFAULT_SPINE), self.redraw())).pack(side="left")
+        self.canvas = tk.Canvas(f3, width=420, height=150, highlightthickness=0)
+        self.canvas.pack(pady=(8, 0))
+        ttk.Label(f3, text="미리보기는 대략적인 모습입니다. 0%면 음영이 없습니다.", foreground="#555").pack(anchor="w")
+
+        btns = ttk.Frame(frm)
+        btns.grid(row=3, column=0, sticky="e", pady=(12, 0))
+        ttk.Button(btns, text="저장", command=self.save).pack(side="left", padx=4)
+        ttk.Button(btns, text="취소", command=self.destroy).pack(side="left")
+        self.bind("<Escape>", lambda e: self.destroy())
+
+        self.set_bg(self.v_bg.get())
+        self.grab_set()
+
+    def set_bg(self, c):
+        self.v_bg.set(c.lower())
+        self.redraw()
+
+    def pick_color(self):
+        rgb, hx = colorchooser.askcolor(color=self.v_bg.get(), title="배경색 선택", parent=self)
+        if hx:
+            self.set_bg(hx)
+
+    def pick_sound(self):
+        p = filedialog.askopenfilename(title="넘김 소리 파일 선택", filetypes=SOUND_TYPES, parent=self)
+        if p:
+            self.v_sndfile.set(os.path.normpath(p))
+            self.v_sndmode.set("file")
+
+    def preview_sound(self):
+        p = self.v_sndfile.get().strip()
+        if not os.path.isfile(p):
+            messagebox.showinfo(APP_NAME, "사운드 파일을 먼저 선택하세요.", parent=self)
+        elif not play_sound_file(p):
+            messagebox.showinfo(APP_NAME, "이 PC에서는 미리듣기를 할 수 없습니다.\n이북 미리보기에서 확인하세요.", parent=self)
+
+    def redraw(self):
+        bg = self.v_bg.get()
+        self.swatch.configure(bg=bg)
+        self.lbl_bg.configure(text=bg)
+        sp = int(self.v_spine.get())
+        self.lbl_spine.configure(text="%d%%" % sp)
+        cv = self.canvas
+        cv.delete("all")
+        W, H = 420, 150
+        if self.v_bgstyle.get() == "solid":
+            cv.create_rectangle(0, 0, W, H, fill=bg, outline="")
+        else:  # 가운데 밝은 타원 그라데이션 흉내
+            steps = 24
+            for i in range(steps):
+                t = i / (steps - 1)
+                col = _mix(bg, -0.4 * (1 - t)) if t < 0.6 else _mix(bg, 0.25 * (t - 0.6) / 0.4)
+                k = 1 - t
+                cv.create_oval(W / 2 - W * 0.75 * k - 2, H / 2 - H * 0.9 * k - 2,
+                               W / 2 + W * 0.75 * k + 2, H / 2 + H * 0.9 * k + 2, fill=col, outline="")
+        # 펼친 책 두 쪽
+        x0, x1, x2, y0, y1 = 110, 210, 310, 18, 132
+        cv.create_rectangle(x0, y0, x2, y1, fill="#ffffff", outline="")
+        a = sp / 100.0
+        n = 40
+        for i in range(n):  # 가운데로 갈수록 진해지는 음영 (뷰어와 같은 곡선)
+            t = (i + 1) / n
+            if t < .45:
+                al = a * .238 * (t / .45)
+            elif t < .85:
+                al = a * (.238 + (.667 - .238) * (t - .45) / .4)
+            else:
+                al = a * (.667 + (1 - .667) * (t - .85) / .15)
+            g = round(255 * (1 - al) + 40 * al)
+            col = "#%02x%02x%02x" % (g, g, g)
+            w = (x1 - x0) * 0.5 / n
+            cv.create_rectangle(x1 - (x1 - x0) * 0.5 + i * w, y0, x1 - (x1 - x0) * 0.5 + (i + 1) * w + 1, y1, fill=col, outline="")
+            cv.create_rectangle(x1 + (x1 - x0) * 0.5 - (i + 1) * w - 1, y0, x1 + (x1 - x0) * 0.5 - i * w, y1, fill=col, outline="")
+        for yy in range(30, 124, 12):
+            cv.create_line(x0 + 12, yy, x1 - 18, yy, fill="#c8c8c8")
+            cv.create_line(x1 + 18, yy, x2 - 12, yy, fill="#c8c8c8")
+
+    def save(self):
+        mode = self.v_sndmode.get()
+        snd = self.v_sndfile.get().strip()
+        if mode == "file" and not os.path.isfile(snd):
+            messagebox.showwarning(APP_NAME, "사운드 파일을 찾을 수 없습니다. 파일을 선택하거나 '기본 소리'를 고르세요.", parent=self)
+            return
+        self.app.settings.update({
+            "bg_color": self.v_bg.get(), "bg_style": self.v_bgstyle.get(),
+            "sound_mode": mode, "sound_file": snd, "spine_shadow": int(self.v_spine.get()),
+        })
+        save_settings(self.app.settings)
+        self.app.log("환경설정을 저장했습니다. 다음에 만드는 이북부터 적용됩니다.")
         self.destroy()
 
 
@@ -238,7 +423,7 @@ class App(tk.Tk):
         # 5. 실행
         f5 = ttk.Frame(root)
         f5.grid(row=3, column=0, sticky="ew", pady=(8, 0))
-        f5.columnconfigure(4, weight=1)
+        f5.columnconfigure(5, weight=1)
         self.btn_build = ttk.Button(f5, text="이북 만들기", style="Big.TButton", command=self.start_build)
         self.btn_build.grid(row=0, column=0)
         self.btn_cancel = ttk.Button(f5, text="중지", command=self.cancel_build, state="disabled")
@@ -246,8 +431,9 @@ class App(tk.Tk):
         self.btn_preview = ttk.Button(f5, text="미리보기", command=self.preview)
         self.btn_preview.grid(row=0, column=2)
         ttk.Button(f5, text="출력 폴더 열기", command=self.open_out).grid(row=0, column=3, padx=6)
+        ttk.Button(f5, text="⚙ 환경설정", command=lambda: SettingsDialog(self)).grid(row=0, column=4)
         self.pbar = ttk.Progressbar(f5, mode="determinate")
-        self.pbar.grid(row=0, column=4, sticky="ew", padx=(10, 0))
+        self.pbar.grid(row=0, column=5, sticky="ew", padx=(10, 0))
 
         self.logbox = tk.Text(root, height=7, state="disabled", background="#f7f7f7", relief="flat")
         self.logbox.grid(row=4, column=0, sticky="ew", pady=(8, 0))
@@ -455,6 +641,13 @@ class App(tk.Tk):
             "thumb_width": 240,
             "subfolder": self.v_sub.get().strip(),
             "toc": self.get_toc(),
+            # 환경설정 값
+            # 기본 배경(남색 그라데이션)이면 비워서 원래 뷰어 배경을 그대로 씀
+            "bg_color": "" if (self.settings.get("bg_color") or DEFAULT_BG) == DEFAULT_BG
+            and self.settings.get("bg_style", "gradient") == "gradient" else self.settings.get("bg_color", DEFAULT_BG),
+            "bg_style": self.settings.get("bg_style", "gradient"),
+            "spine_shadow": int(self.settings.get("spine_shadow", DEFAULT_SPINE)),
+            "sound_file": self.settings.get("sound_file", "") if self.settings.get("sound_mode") == "file" else "",
         }
 
     def start_build(self):

@@ -6,6 +6,20 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
+  // ---------- 모양 설정 (배경색, 가운데 음영) ----------
+  function shade(hex, amt) { // amt: -1(검게) ~ 1(밝게)
+    var m = /^#?([0-9a-f]{6})$/i.exec(hex || ""); if (!m) return hex;
+    var n = parseInt(m[1], 16), c = [n >> 16, (n >> 8) & 255, n & 255].map(function (v) {
+      v = amt < 0 ? v * (1 + amt) : v + (255 - v) * amt; return Math.max(0, Math.min(255, Math.round(v)));
+    });
+    return "rgb(" + c.join(",") + ")";
+  }
+  if (C.bgColor) {
+    document.body.style.background = C.bgStyle === "solid" ? C.bgColor :
+      "radial-gradient(ellipse at center, " + shade(C.bgColor, 0.25) + " 0%, " + C.bgColor + " 60%, " + shade(C.bgColor, -0.4) + " 100%)";
+  }
+  if (C.spineShadow != null) document.documentElement.style.setProperty("--spine", Math.max(0, Math.min(100, +C.spineShadow)) / 100);
+
   // ---------- 아이콘 ----------
   var P = 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
   var ICON = {
@@ -207,7 +221,7 @@
   for (var t = 1; t <= N; t++) {
     var a = document.createElement("a");
     a.href = "#p=" + t;
-    a.innerHTML = '<img loading="lazy" alt="" src="' + C.thumbPath + t + '.jpg"><div>' + t + "</div>";
+    a.innerHTML = '<img loading="lazy" alt="" style="aspect-ratio:' + C.pageWidth + '/' + C.pageHeight + '" src="' + C.thumbPath + t + '.jpg"><div>' + t + "</div>";
     (function (p) { a.onclick = function (e) { e.preventDefault(); goto(p); if (smallScreen()) closePanel(); }; })(t);
     $("#thumbGrid").appendChild(a);
     thumbLinks.push(a);
@@ -323,8 +337,14 @@
   // ---------- 넘김 소리 (Web Audio로 합성) ----------
   var soundOn = C.flipSound !== false, actx = null;
   if (!soundOn) $('.tb[data-act="sound"]').innerHTML = svg("mute");
+  var flipAudio = null;
+  if (C.flipSoundFile) { flipAudio = new Audio(C.flipSoundFile); flipAudio.preload = "auto"; }
   function playFlip() {
     if (!soundOn) return;
+    if (flipAudio) { // 지정한 사운드 파일
+      try { flipAudio.currentTime = 0; var pr = flipAudio.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (err) {}
+      return;
+    }
     try {
       actx = actx || new (window.AudioContext || window.webkitAudioContext)();
       var len = 0.38, sr = actx.sampleRate, buf = actx.createBuffer(1, sr * len, sr), d = buf.getChannelData(0);

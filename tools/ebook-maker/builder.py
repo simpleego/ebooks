@@ -1,7 +1,7 @@
 """PDF -> 웹 이북(플립북) 변환 엔진.
 
 GUI(ebook_maker.py)와 명령줄 양쪽에서 사용합니다.
-외부 프로그램 없이 PyMuPDF(fitz)와 Pillow만 사용합니다.
+외부 프로그램 없이 PyMuPDF(fitz) 또는 pypdfium2와 Pillow만 사용합니다.
 """
 import html
 import json
@@ -10,11 +10,87 @@ import re
 import shutil
 import sys
 
+from PIL import Image
+
+# PDF 엔진: PyMuPDF를 먼저 쓰고, 설치가 안 됐거나 Windows 보안(스마트 앱 컨트롤)이
+# DLL을 막으면 pypdfium2로 대신합니다.
+fitz = None
+pdfium = None
 try:
     import pymupdf as fitz  # PyMuPDF
-except ImportError:  # 예전 버전
-    import fitz
-from PIL import Image
+except Exception:
+    try:
+        import fitz
+        fitz.open  # 예전 버전 확인
+    except Exception:
+        fitz = None
+if fitz is None:
+    import pypdfium2 as pdfium
+
+
+class _PdfiumPage:
+    def __init__(self, page):
+        self._p = page
+        w, h = page.get_size()
+
+        class _R:
+            pass
+        self.rect = _R()
+        self.rect.width, self.rect.height = w, h
+
+    def render_width(self, width):
+        img = self._p.render(scale=width / self.rect.width).to_pil()
+        return img.convert("RGB") if img.mode != "RGB" else img
+
+    def get_text(self, _kind="text"):
+        tp = self._p.get_textpage()
+        try:
+            return tp.get_text_range().replace("\r\n", "\n")
+        finally:
+            tp.close()
+
+
+class _PdfiumDoc:
+    def __init__(self, path):
+        self.needs_pass = False
+        try:
+            self._d = pdfium.PdfDocument(path)
+        except pdfium.PdfiumError as e:
+            if "password" in str(e).lower():
+                self.needs_pass = True
+                self._d = None
+                return
+            raise
+        self.page_count = len(self._d)
+        md = self._d.get_metadata_dict()
+        self.metadata = {"title": md.get("Title", "")}
+
+    def __getitem__(self, i):
+        return _PdfiumPage(self._d[i])
+
+    def get_toc(self, simple=True):
+        out = []
+        for it in self._d.get_toc():
+            if it.page_index is None:
+                continue
+            out.append([it.level + 1, it.get_title(), it.page_index + 1])
+        return out
+
+    def close(self):
+        if self._d is not None:
+            self._d.close()
+
+
+def _open_pdf(path):
+    return fitz.open(path) if fitz is not None else _PdfiumDoc(path)
+
+
+def _render_page(page, width):
+    if fitz is None:
+        return page.render_width(width)
+    zoom = width / page.rect.width
+    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+    return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
 
 
 def resource_dir():
@@ -30,7 +106,7 @@ class Cancelled(Exception):
 # ---------------------------------------------------------------- PDF 정보
 def read_pdf_info(pdf_path):
     """페이지 수, 첫 페이지 크기, 메타 제목, 책갈피 기반 목차를 돌려줍니다."""
-    doc = fitz.open(pdf_path)
+    doc = _open_pdf(pdf_path)
     try:
         if doc.needs_pass:
             raise ValueError("암호가 걸린 PDF는 변환할 수 없습니다.")
@@ -96,6 +172,10 @@ window.BOOK_CONFIG = {
   downloadUrl: %s,            // PDF 다운로드를 허용하려면 PDF 경로를 넣으세요 (예: "files/book.pdf")
   autoPlaySeconds: %d,
   flipSound: %s,
+  flipSoundFile: %s,  // 넘김 소리 파일 (비우면 기본 합성 소리)
+  bgColor: %s,  // 배경색 (예: "#2d4258", 비우면 기본 배경)
+  bgStyle: %s,  // "gradient"(가운데 밝게) 또는 "solid"(단색)
+  spineShadow: %d,  // 책 가운데 회색 음영 진하기(%%), 0이면 없음
   toc: [
 %s
   ]
@@ -108,6 +188,10 @@ window.BOOK_CONFIG = {
         js_string("files/book.pdf" if opts.get("allow_download") else ""),
         int(opts.get("autoplay", 4)),
         "true" if opts.get("flip_sound", True) else "false",
+        js_string(opts.get("_sound_rel", "")),
+        js_string(opts.get("bg_color", "")),
+        js_string(opts.get("bg_style", "gradient")),
+        int(opts.get("spine_shadow", 21)),
         toc_to_js(opts.get("toc") or []),
     )
 
@@ -156,7 +240,9 @@ def build_ebook(pdf_path, out_dir, opts, progress=None, log=None, cancel=None):
     """PDF를 웹 이북 폴더로 변환합니다.
 
     opts: title, description, home_url, allow_download, toc, width(px),
-          quality(JPEG), thumb_width, autoplay, flip_sound
+          quality(JPEG), thumb_width, autoplay, flip_sound,
+          sound_file(넘김 소리 파일 경로), bg_color("#rrggbb"), bg_style("gradient"|"solid"),
+          spine_shadow(가운데 음영 %, 기본 21)
     progress(done, total), log(msg), cancel() -> True면 중단
     """
     progress = progress or (lambda d, t: None)
@@ -167,7 +253,7 @@ def build_ebook(pdf_path, out_dir, opts, progress=None, log=None, cancel=None):
     quality = int(opts.get("quality", 85))
     thumb_w = int(opts.get("thumb_width", 240))
 
-    doc = fitz.open(pdf_path)
+    doc = _open_pdf(pdf_path)
     if doc.needs_pass:
         doc.close()
         raise ValueError("암호가 걸린 PDF는 변환할 수 없습니다.")
@@ -188,9 +274,7 @@ def build_ebook(pdf_path, out_dir, opts, progress=None, log=None, cancel=None):
             if cancel():
                 raise Cancelled()
             page = doc[i]
-            zoom = width / page.rect.width
-            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
-            img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+            img = _render_page(page, width)
             if img.width != width:  # 반올림 오차 보정
                 img = img.resize((width, round(img.height * width / img.width)), Image.LANCZOS)
             if pw is None:
@@ -230,6 +314,22 @@ def build_ebook(pdf_path, out_dir, opts, progress=None, log=None, cancel=None):
                     os.path.join(out_dir, "js", "page-flip.browser.js"))
     shutil.copyfile(os.path.join(src, "css", "viewer.css"), os.path.join(out_dir, "css", "viewer.css"))
 
+    # 넘김 소리 파일
+    files_dir = os.path.join(out_dir, "files")
+    for name in os.listdir(files_dir):
+        if name.startswith("flip.") and os.path.isfile(os.path.join(files_dir, name)):
+            os.remove(os.path.join(files_dir, name))
+    opts = dict(opts, _sound_rel="")
+    snd = opts.get("sound_file") or ""
+    if snd:
+        if os.path.isfile(snd):
+            ext = os.path.splitext(snd)[1].lower() or ".mp3"
+            shutil.copyfile(snd, os.path.join(files_dir, "flip" + ext))
+            opts["_sound_rel"] = "files/flip" + ext
+            log("넘김 소리 파일을 넣었습니다: " + os.path.basename(snd))
+        else:
+            log("※ 넘김 소리 파일을 찾을 수 없어 기본 소리를 씁니다: " + snd)
+
     book_pdf = os.path.join(out_dir, "files", "book.pdf")
     if opts.get("allow_download"):
         shutil.copyfile(pdf_path, book_pdf)
@@ -255,7 +355,8 @@ def build_ebook(pdf_path, out_dir, opts, progress=None, log=None, cancel=None):
     with open(os.path.join(out_dir, "사용안내.txt"), "w", encoding="utf-8") as f:
         f.write(GUIDE.format(title=opts["title"], width=width))
     with open(os.path.join(out_dir, "ebook_project.json"), "w", encoding="utf-8") as f:
-        json.dump(dict(opts, source_pdf=os.path.abspath(pdf_path)), f, ensure_ascii=False, indent=2)
+        json.dump({k: v for k, v in dict(opts, source_pdf=os.path.abspath(pdf_path)).items()
+                   if not k.startswith("_")}, f, ensure_ascii=False, indent=2)
 
     log("완료: " + out_dir)
     return out_dir
